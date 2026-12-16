@@ -35,6 +35,8 @@ typedef enum {
     CMD_AP_LINGER_DUE,
     CMD_PROVISION,
     CMD_FORGET,
+    CMD_SUSPEND,
+    CMD_RESUME,
 } cmd_id_t;
 
 typedef struct {
@@ -59,6 +61,7 @@ static bool s_provisioned;
 static bool s_sntp_started;
 static bool s_mdns_started;
 static bool s_ready;
+static bool s_suspended;           /* net_task only, after init */
 
 /* --------------------------------------------------------------- small helpers */
 
@@ -69,6 +72,7 @@ const char *app_net_state_name(app_net_state_t state)
     case APP_NET_STATE_CONNECTING:    return "connecting";
     case APP_NET_STATE_FALLBACK:      return "fallback";
     case APP_NET_STATE_CONNECTED:     return "connected";
+    case APP_NET_STATE_OFF:           return "off";
     }
     return "unknown";
 }
@@ -254,7 +258,7 @@ static esp_err_t ap_set_active(bool up)
  * a failed attempt, so it gets logged and re-queued like any other. */
 static void try_connect(void)
 {
-    if (!s_provisioned) {
+    if (!s_provisioned || s_suspended) {
         return;
     }
     esp_err_t err = esp_wifi_connect();
@@ -450,11 +454,15 @@ static void handle_disconnected(int reason)
     uint32_t retries = s_info.retries;
     xSemaphoreGive(s_lock);
 
-    ESP_LOGI(TAG, "disconnected (reason %d), attempt %u", reason, (unsigned)retries);
-
     if (was_connected) {
         esp_event_post(APP_NET_EVENT, APP_NET_EVENT_LOST_IP, NULL, 0, 0);
     }
+    /* the disconnect that esp_wifi_stop() raises is expected; no retry. */
+    if (s_suspended) {
+        return;
+    }
+
+    ESP_LOGI(TAG, "disconnected (reason %d), attempt %u", reason, (unsigned)retries);
 
     /* Only Connected and Connecting demote; Unprovisioned and Fallback already have the
      * AP up and keep retrying underneath it. */
@@ -469,6 +477,11 @@ static void handle_disconnected(int reason)
 static void handle_got_ip(void)
 {
     bool ap_up;
+
+    /* a lease that raced a suspend; the radio is already stopped. */
+    if (s_suspended) {
+        return;
+    }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_info.sta_connected = true;
@@ -519,8 +532,11 @@ static void handle_got_ip(void)
     }
 }
 
+static void handle_resume(void);
+
 static void handle_provision(const char *ssid, const char *pass)
 {
+    handle_resume();
     ESP_LOGI(TAG, "provisioning: joining \"%s\"", ssid);
 
     app_cfg_set_str(APP_CFG_KEY_WIFI_SSID, ssid);
@@ -555,6 +571,7 @@ static void handle_provision(const char *ssid, const char *pass)
 
 static void handle_forget(void)
 {
+    handle_resume();
     ESP_LOGW(TAG, "credentials cleared");
     app_cfg_erase(APP_CFG_KEY_WIFI_SSID);
     app_cfg_erase(APP_CFG_KEY_WIFI_PASS);
@@ -578,6 +595,54 @@ static void handle_forget(void)
 
     set_state(APP_NET_STATE_UNPROVISIONED);
     ap_set_active(true);
+}
+
+static void handle_suspend(void)
+{
+    if (s_suspended) {
+        return;
+    }
+    if (!s_provisioned) {
+        ESP_LOGW(TAG, "not turning Wi-Fi off: unprovisioned, the portal must stay reachable");
+        return;
+    }
+    s_suspended = true;
+    esp_timer_stop(s_retry_timer);
+    esp_timer_stop(s_fallback_timer);
+    esp_timer_stop(s_linger_timer);
+    ap_set_active(false);
+    esp_wifi_stop();
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool was_connected = s_info.sta_connected;
+    s_info.sta_connected = false;
+    s_info.ip[0] = '\0';
+    s_info.gateway[0] = '\0';
+    s_info.rssi = 0;
+    xSemaphoreGive(s_lock);
+    if (was_connected) {
+        esp_event_post(APP_NET_EVENT, APP_NET_EVENT_LOST_IP, NULL, 0, 0);
+    }
+    set_state(APP_NET_STATE_OFF);
+}
+
+static void handle_resume(void)
+{
+    if (!s_suspended) {
+        return;
+    }
+    s_suspended = false;
+    s_backoff_s = 1;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_info.retries = 0;
+    xSemaphoreGive(s_lock);
+    set_state(APP_NET_STATE_CONNECTING);
+    /* WIFI_EVENT_STA_START then calls try_connect(). */
+    esp_err_t err = esp_wifi_start();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_wifi_start: %s", esp_err_to_name(err));
+    }
+    arm_fallback_timer();
 }
 
 static void net_task(void *arg)
@@ -618,6 +683,12 @@ static void net_task(void *arg)
             break;
         case CMD_FORGET:
             handle_forget();
+            break;
+        case CMD_SUSPEND:
+            handle_suspend();
+            break;
+        case CMD_RESUME:
+            handle_resume();
             break;
         }
     }
@@ -685,7 +756,15 @@ esp_err_t app_net_init(void)
         ESP_LOGI(TAG, "stored credentials for \"%s\"", ssid);
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
         ESP_ERROR_CHECK(apply_sta_config(ssid, pass));
+#if CONFIG_APP_NET_START_OFF
+        s_suspended = true;
+        set_state(APP_NET_STATE_OFF);
+        ESP_LOGI(TAG, "Wi-Fi off until app_net_set_enabled(true)");
+        s_ready = true;
+        return ESP_OK;
+#else
         set_state(APP_NET_STATE_CONNECTING);
+#endif
     } else {
         ESP_LOGW(TAG, "no stored credentials -- starting in provisioning mode");
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
@@ -716,6 +795,12 @@ esp_err_t app_net_provision(const char *ssid, const char *password)
     cmd_t c = { .id = CMD_PROVISION };
     strlcpy(c.ssid, ssid, sizeof(c.ssid));
     strlcpy(c.pass, password ? password : "", sizeof(c.pass));
+    return xQueueSend(s_cmds, &c, pdMS_TO_TICKS(1000)) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+esp_err_t app_net_set_enabled(bool on)
+{
+    cmd_t c = { .id = on ? CMD_RESUME : CMD_SUSPEND };
     return xQueueSend(s_cmds, &c, pdMS_TO_TICKS(1000)) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT;
 }
 

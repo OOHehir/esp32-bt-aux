@@ -42,6 +42,7 @@ typedef enum {
     APP_NET_STATE_CONNECTING,
     APP_NET_STATE_FALLBACK,
     APP_NET_STATE_CONNECTED,
+    APP_NET_STATE_OFF,           /* radio stopped by app_net_set_enabled(false) */
 } app_net_state_t;
 
 /* Result of the last commissioning attempt, so the portal can report *why* a join
@@ -107,6 +108,18 @@ esp_err_t app_net_forget(void);
 /* Blocking active scan. Safe to call while connected, at the cost of a brief pause in
  * traffic. Results are sorted strongest-first with duplicate SSIDs collapsed. */
 esp_err_t app_net_scan(app_net_ap_t *out, size_t max, size_t *count);
+
+/**
+ *
+ * @brief Stop or restart the Wi-Fi radio. Returns immediately; watch app_net_state().
+ *
+ * Off stops the driver and every retry timer, and reports APP_NET_STATE_OFF. On starts
+ * the driver and connects as at boot. An unprovisioned device ignores off, so it can
+ * always be commissioned. CONFIG_APP_NET_START_OFF makes a provisioned device boot off.
+ *
+ * @return ESP_OK once queued, ESP_ERR_TIMEOUT if the command queue stayed full for 1 s.
+ */
+esp_err_t app_net_set_enabled(bool on);
 
 /* The passphrase for the provisioning AP -- printed at boot and, ideally, on the label. */
 const char *app_net_ap_passphrase(void);

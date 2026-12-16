@@ -36,6 +36,9 @@ static void on_net_event(void *arg, esp_event_base_t base, int32_t id, void *dat
     case APP_NET_STATE_CONNECTED:
         app_led_set_status(APP_LED_STATUS_CONNECTED);
         break;
+    case APP_NET_STATE_OFF:
+        app_led_set_status(APP_LED_STATUS_OFF);
+        break;
     }
 }
 

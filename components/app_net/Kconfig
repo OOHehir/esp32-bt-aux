@@ -1,5 +1,13 @@
 menu "app_net -- connectivity and commissioning"
 
+config APP_NET_START_OFF
+    bool "Boot with Wi-Fi off when credentials are stored"
+    default n
+    help
+        The radio stays off until app_net_set_enabled(true). For a device that only
+        needs the network now and then. An unprovisioned device still raises its
+        provisioning AP at boot.
+
 config APP_NET_FALLBACK_DELAY_S
     int "Seconds without association before raising the provisioning AP"
     default 120
