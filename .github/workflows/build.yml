@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false        # one broken target should not hide the others
       matrix:
-        target: [esp32s3, esp32c6, esp32]
+        target: [esp32]
     steps:
       - name: Free runner disk
         # The ESP-IDF image plus a full build can fill a hosted runner's disk ("No space
@@ -78,7 +78,7 @@ jobs:
   build-no-webui:
     # The device web UI is an unauthenticated control surface (PLAN §7), so compiling it
     # out has to keep working. It is the escape hatch for anything that leaves a lab.
-    name: esp32s3 (web UI disabled)
+    name: esp32 (web UI disabled)
     runs-on: ubuntu-latest
     needs: tests
     steps:
@@ -92,13 +92,13 @@ jobs:
       - uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: ${{ env.IDF_VERSION }}
-          target: esp32s3
+          target: esp32
 
   build-cert-bundle:
     # PLAN §3 offers two trust anchors and the template has to keep supporting both. This
     # build also proves the claim in app_ota's CMakeLists: in bundle mode nothing embeds
     # server_certs/ca_cert.pem, so a tree without one still builds.
-    name: esp32s3 (public root bundle)
+    name: esp32 (public root bundle)
     runs-on: ubuntu-latest
     needs: tests
     steps:
@@ -113,13 +113,13 @@ jobs:
       - uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: ${{ env.IDF_VERSION }}
-          target: esp32s3
+          target: esp32
 
   build-mqtt:
     # PLAN §8's broker link is off by default, so nothing else in CI compiles it. Build it
     # here, or the component quietly rots -- and with it the app_trust indirection that
     # exists precisely because two components need the same certificate.
-    name: esp32s3 (MQTT enabled)
+    name: esp32 (MQTT enabled)
     runs-on: ubuntu-latest
     needs: tests
     steps:
@@ -133,14 +133,14 @@ jobs:
       - uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: ${{ env.IDF_VERSION }}
-          target: esp32s3
+          target: esp32
 
   build-unsigned:
     # Signing and rollback are both defaults, not requirements, and a project forked from
     # this template may well turn one off. Build with both off so the #if paths that only
     # exist in that configuration -- app_ota's probation handling, selftest.c -- keep
     # compiling, rather than rotting until somebody needs them.
-    name: esp32s3 (unsigned, no rollback)
+    name: esp32 (unsigned, no rollback)
     runs-on: ubuntu-latest
     needs: tests
     steps:
@@ -157,4 +157,4 @@ jobs:
       - uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: ${{ env.IDF_VERSION }}
-          target: esp32s3
+          target: esp32

@@ -2,14 +2,10 @@
 # Build the template for several targets in one go.
 #
 #   ./tools/build_matrix.sh                 # the default matrix
-#   ./tools/build_matrix.sh esp32c3 esp32   # specific targets
+#   ./tools/build_matrix.sh esp32           # specific targets
 #
-# PLAN §1a: a chip-specific assumption should break the build the day it lands, not
-# months later. The default matrix therefore spans both instruction sets and both LED
-# backends, which is where per-chip divergence actually shows up:
+# only the classic ESP32 has Bluetooth Classic, so it is the only target.
 #
-#   esp32s3  Xtensa, addressable LED, USB-Serial-JTAG present
-#   esp32c6  RISC-V, addressable LED, 8 MB partition table
 #   esp32    Xtensa, plain GPIO LED, no USB-Serial-JTAG
 #
 # Each target builds in its own directory so they do not fight over sdkconfig; the
@@ -19,7 +15,7 @@ set -uo pipefail
 
 targets=("$@")
 if [[ ${#targets[@]} -eq 0 ]]; then
-    targets=(esp32s3 esp32c6 esp32)
+    targets=(esp32)
 fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
