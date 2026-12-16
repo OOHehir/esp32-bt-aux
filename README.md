@@ -1,148 +1,125 @@
-# esp-ota
+# bt-aux
 
-An ESP-IDF project template with over-the-air firmware updates served from a machine you
-own. Fork it as the starting point for an Espressif project that must be updatable in the
-field without a cable & without a cloud account.
+ESP32 firmware that turns a radio's aux input into a Bluetooth speaker: a phone or
+computer streams to the ESP32, which drives a PCM5102A DAC wired to the aux socket. Built
+for an original ESP32 with PSRAM, & updatable over Wi-Fi from a server you own.
 
-A device polls a static HTTPS server for a manifest, verifies four independent things
-about the image it names, installs it, boots it on probation & puts the previous image
-back if the new one cannot prove itself.
+```
+Phone ──(Bluetooth A2DP)──▶ ESP32 ──(I2S)──▶ PCM5102A ──(3.5 mm)──▶ aux in
+```
 
-**Status:** phases 0–8 complete & verified on hardware. Design, rationale & the full test
-record are in [PLAN.md](PLAN.md); this file is how to run the thing.
+## Hardware
 
-## Requirements
+| Part | Notes |
+|---|---|
+| ESP32-WROVER, 8 MB flash | Must be the original ESP32: the S3, C3 & C6 have no Bluetooth Classic, so cannot receive A2DP. PSRAM is strongly advised; without it the audio buffer drops from 128 KiB to 32 KiB |
+| PCM5102A board (GY-PCM5102) | About 2.1 Vrms full-scale line out, own PLL, so no MCLK needed |
+| 3.5 mm stereo cable | DAC jack to the aux input |
 
-- ESP-IDF v6.0.2 (v6.0.x). Earlier branches will not build: several APIs moved in v6
-- An Espressif target with Wi-Fi. Built & tested here on 'esp32s3', 'esp32c6' & 'esp32'
-- A host serving static files over HTTPS. A Synology NAS running 'nginx' in a container is
-  what [`nas/README.md`](nas/README.md) documents; anything that serves a file will do
-- Linux or macOS. Windows via WSL2, untested here
-- 4 MB of flash minimum; 8 MB is comfortable. Two application slots are mandatory
+### Wiring
+
+| PCM5102A | ESP32 |
+|---|---|
+| VIN | 5V |
+| GND | GND |
+| BCK | GPIO 26 |
+| LCK | GPIO 25 |
+| DIN | GPIO 22 |
+| SCK | GND |
+
+Pins are set under `menuconfig` → *Bluetooth audio sink*.
+
+The solder pads on the back of the GY-PCM5102 set its mode & must not float. Bridge pads
+1 & 2 to L, & pad 3 (XSMT) to H, or the output stays muted. Pad 4 (FMT) picks the I2S
+framing & must match *I2S framing* in `menuconfig`: the default is left-justified, for
+pad 4 at H.
 
 ## Install & first run
 
 ```bash
+source "$HOME/.espressif/tools/activate_idf_v6.0.2.sh"
 ./tools/gen_signing_key.sh
 ./tools/gen_certs.sh nas.lan 192.168.1.10
-source "$HOME/.espressif/tools/activate_idf_v6.0.2.sh"
-idf.py set-target esp32s3
-idf.py build flash monitor
+cp wifi.example.yaml wifi.yaml          # then fill in your network
+idf.py set-target esp32
+idf.py build flash
+./tools/provision_wifi.sh -p /dev/ttyUSB0 -o 0x9000
 ```
 
 Where:
 
-- `gen_signing_key.sh` writes the keys that sign every image, into 'keys/'
-- `gen_certs.sh` takes every hostname & IP address a device might dial; each becomes a
-  Subject Alternative Name in the server certificate, & a device rejects any name absent
-  from that list
-- `activate_idf_v6.0.2.sh` is written by EIM (the Espressif IDF Installation Manager). On
-  this machine it lands under `$HOME/.espressif/tools`; yours may differ
-- `set-target` accepts any Espressif target. Nothing in the firmware names a chip
+- `gen_signing_key.sh` writes the key that signs every image, into `keys/` (git-ignored).
+  Back it up: a board signed with a lost key can only be updated by cable
+- `gen_certs.sh` makes the CA the board trusts for its update server; pass every hostname
+  & IP address the board may dial. To reuse an existing server's CA instead, copy its
+  certificate to `server_certs/ca_cert.pem`
+- `provision_wifi.sh` writes the credentials in `wifi.yaml` to the board's NVS. Without
+  it, the board raises a setup access point & prints its passphrase on the serial console
 
-Neither generated secret is in git, so a fresh clone will not build until both commands
-have run. The build stops at configure time & names the command that fixes it:
-
-```
-CMake Error: The OTA server's CA certificate is missing:
-    server_certs/ca_cert.pem
-Generate your own CA and server certificate ...
-    ./tools/gen_certs.sh <hostname> <ip>
-```
-
-On first boot the device has no credentials, so it raises a WPA2-protected setup network
-& prints the passphrase:
+On boot the serial log ends with:
 
 ```
-W (1234) app_net: provisioning AP up: SSID "esp-ota-84a084"  pass "K7MPQ2XR9WTF"  http://192.168.4.1/
+I (2765) bt_sink: "Roberts Stream" up
 ```
 
-Join it from a phone & follow the captive portal. Full walk-through:
-[docs/setup.md](docs/setup.md).
+Pair a phone with **Roberts Stream** & play. The name is `BT_SINK_DEVICE_NAME` in
+`menuconfig`.
 
-## What a device does with an update
+## How it behaves
 
-Four checks, at four different moments, because each is cheap where it happens &
-expensive anywhere later:
+- **Pairing** needs no PIN. The device is discoverable only while nothing is connected,
+  & reconnects to the last source at power-up
+- **Volume** follows the phone's slider (AVRCP absolute volume) under a ceiling,
+  `BT_SINK_MAX_VOLUME_PCT`, default 100 %. Lower it if the aux input distorts
+- **Buffering** is 128 KiB, about 0.75 s. Playback starts once half full; the delay is
+  reported to the source so it can keep video in sync
+- **Wi-Fi is off while audio plays.** After 15 minutes without audio it comes on, checks
+  for an update, & goes off again: at most once a day while idle, & once after each
+  listening session. A freshly updated image keeps Wi-Fi on until it has proved itself
+  against the update server, or it is rolled back. Timings are under *Idle-time updates*
 
-| Check | When | Catches |
-|---|---|---|
-| Manifest policy | before a byte is downloaded | wrong project or chip, a non-`https` URL, a version already known to fail here |
-| Image header | after the transfer starts, before anything is committed | a manifest that disagrees with the image it names |
-| sha256 of the written slot | after the last byte, before the slot is bootable | a truncated or corrupted upload |
-| Signature | in `esp_https_ota_finish()` | an image that did not come from the holder of the signing key |
+## Updates
 
-It then boots on probation & confirms itself only after proving it still has a network &
-can still reach the update server. An image that cannot be updated is reverted, because a
-device that cannot be updated needs a cable.
+Over-the-air updates come from a static HTTPS server, are signed, & roll back if the new
+image cannot reach the server. Publishing & the server side are described in
+[Publish an update](docs/publish-an-update.md) & [the server side](nas/README.md); the
+design record is [PLAN.md](PLAN.md).
 
-Measured on the reference board: 1 052 672 bytes fetched in 14.5 s, hashed in 160 ms,
-signature verified in 90 ms.
+## Requirements
+
+- ESP-IDF v6.0.2
+- Linux or macOS. Windows via WSL2, untested
+- For updates, a host serving static files over HTTPS on your network
 
 ## What it does not do
 
-- **No cloud, & no phone application.** Re-evaluate ESP RainMaker Neo if a project needs
-  user accounts — it replaces this design rather than complementing it (PLAN §5)
-- **No authentication on the device's own web interface.** Anyone who can reach the board
-  can restart it. Compile it out with `CONFIG_APP_HTTPD_ENABLE=n` before shipping anywhere
-  the network is not yours
-- **No hardware secure boot, flash encryption or anti-rollback.** All three burn eFuses
-  irreversibly & are left off deliberately; image signing gives most of the benefit &
-  can be undone
-- **No delta updates.** Every update transfers the whole image
-- **Not a migration path from ESP-IDF v5.** Several v5 APIs are gone in v6 (PLAN §7a)
-
-## Documentation
-
-[Set up a board](docs/setup.md) ·
-[Publish an update](docs/publish-an-update.md) ·
-[Diagnose a crash](docs/diagnose-a-crash.md) ·
-[Command a fleet](docs/fleet-commands.md) ·
-[Start a new project](docs/start-a-new-project.md)
-
-[The server side](nas/README.md) · [Design & test record](PLAN.md)
-
-## Components
-
-`main/` holds project-specific code only. `app_main()` is one line; everything a project
-might reorder or replace sits behind a component interface.
-
-| Component | Responsibility |
-|---|---|
-| `app_core` | Bring-up order, & the glue between components |
-| `app_cfg` | Device identity & NVS-backed configuration, plus factory reset; a `persist` partition for data a reset must not touch |
-| `app_diag` | Version, slot, boot count, reset reason, rollback state, crash dumps |
-| `app_trust` | The single answer to which certificate authority the device believes |
-| `app_led` | Sole owner of the status LED: patterns & manual override |
-| `app_net` | Wi-Fi state machine, SoftAP fallback, SNTP, mDNS |
-| `app_httpd` | Status page, JSON control surface, provisioning portal, captive DNS |
-| `app_ota` | Manifest fetch, version policy, TLS download, rollback self-test with a project hook |
-| `app_mqtt` | Optional broker link: fleet-wide commands & telemetry |
+- **No codecs beyond SBC.** No AAC, aptX or LDAC
+- **One source at a time.** A second device cannot connect while one is connected
+- **No web interface or updates while streaming.** Wi-Fi is off then by design
+- **No authentication on the device's web page**, reachable only during an update window.
+  Compile it out with `CONFIG_APP_HTTPD_ENABLE=n` if that matters
+- **No status LED.** The firmware drives GPIO 2, but no indicator is fitted on the
+  reference board
 
 ## Tests
 
 ```bash
-./tools/run_tests.sh
-# → 185 checks, 0 failed
-# → all tests passed
+./tools/run_tests.sh       # host-only, no toolchain or hardware
+./tools/build_matrix.sh    # firmware build
 ```
-
-Host-only, no toolchain & no hardware. It covers the units whose bugs are silent on a
-device: JSON escaping, DNS reply packing, update policy, rollback accounting, digest
-comparison, MQTT command parsing, & the three build-time guards.
-
-```bash
-./tools/build_matrix.sh
-```
-
-Builds every target in the matrix. CI runs the same set, plus the configurations that
-switch features off, because those are the code paths that rot unseen.
 
 ## Getting help & contributing
 
-Open an issue with the board, the ESP-IDF version & the serial log from boot. Run
-`./tools/run_tests.sh` & `./tools/build_matrix.sh` before proposing a change.
+Open an issue with the board, the ESP-IDF version & the serial log from boot. Run both
+commands above before proposing a change.
 
 ## Licence
 
-Not yet chosen. Until a licence file is added, nobody else may legally use this.
+[Apache-2.0](LICENSE)
+
+## Support
+
+Electronics Consult · Dublin, Ireland
+[electronicconsult1@gmail.com](mailto:electronicconsult1@gmail.com) · [electronicsconsult.com](https://electronicsconsult.com)
+
+© 2026 Electronics Consult
