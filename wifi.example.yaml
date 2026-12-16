@@ -1,0 +1,4 @@
+# Wi-Fi credentials for tools/provision_wifi.sh.
+# Copy to wifi.yaml (git-ignored) and fill in. Single-quote values; write a literal ' as ''.
+ssid: 'MyNetwork'
+password: 'my passphrase'

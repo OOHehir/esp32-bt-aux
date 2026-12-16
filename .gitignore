@@ -38,3 +38,6 @@ keys/*
 # Editor / OS
 .vscode/
 .DS_Store
+
+# Wi-Fi credentials; wifi.example.yaml is the template.
+wifi.yaml
