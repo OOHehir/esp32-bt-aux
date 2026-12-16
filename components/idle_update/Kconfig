@@ -1,0 +1,24 @@
+menu "Idle-time updates"
+
+config IDLE_UPDATE_IDLE_MIN
+    int "Minutes without Bluetooth audio before Wi-Fi comes on"
+    range 1 1440
+    default 15
+
+config IDLE_UPDATE_WINDOW_MAX_S
+    int "Longest a Wi-Fi window stays open, seconds"
+    range 60 3600
+    default 300
+    help
+        Wi-Fi goes off again after this even if the update check has not finished,
+        unless an image is being written. Covers an unreachable network or server.
+
+config IDLE_UPDATE_RECHECK_H
+    int "Hours between checks while the device stays idle"
+    range 1 168
+    default 24
+    help
+        Audio playing resets this: the next idle period after any playback gets a
+        check regardless.
+
+endmenu

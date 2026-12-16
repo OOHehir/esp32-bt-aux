@@ -1,0 +1,58 @@
+menu "Bluetooth audio sink"
+
+config BT_SINK_DEVICE_NAME
+    string "Bluetooth device name"
+    default "Roberts Stream"
+    help
+        The name a phone shows in its Bluetooth list.
+
+config BT_SINK_I2S_BCK_GPIO
+    int "I2S bit clock GPIO (PCM5102A BCK)"
+    default 26
+
+config BT_SINK_I2S_LRCK_GPIO
+    int "I2S word select GPIO (PCM5102A LCK)"
+    default 25
+
+config BT_SINK_I2S_DATA_GPIO
+    int "I2S data GPIO (PCM5102A DIN)"
+    default 22
+
+choice BT_SINK_I2S_FMT
+    prompt "I2S framing (PCM5102A FMT pin)"
+    default BT_SINK_I2S_FMT_LEFT_JUSTIFIED
+    help
+        Must match how the DAC board's FMT pad (pad 4 on the GY-PCM5102) is bridged.
+
+config BT_SINK_I2S_FMT_PHILIPS
+    bool "Philips I2S (FMT low)"
+
+config BT_SINK_I2S_FMT_LEFT_JUSTIFIED
+    bool "Left-justified (FMT high)"
+
+endchoice
+
+config BT_SINK_MAX_VOLUME_PCT
+    int "Output ceiling, percent of DAC full scale"
+    range 1 100
+    default 100
+    help
+        Gain at the phone's maximum volume. The PCM5102A gives about 2.1 Vrms at full
+        scale, more than many consumer aux inputs expect; 50 is about -6 dB, 1.05 Vrms.
+        Lower it if the radio distorts at full volume.
+
+config BT_SINK_INITIAL_VOLUME
+    int "Volume before the phone sets one, 0..127"
+    range 0 127
+    default 80
+
+config BT_SINK_RINGBUF_BYTES
+    int "Audio buffer, bytes"
+    range 8192 262144
+    default 131072
+    help
+        Decoded PCM between the Bluetooth stack and I2S. 128 KiB is about 740 ms of
+        44.1 kHz stereo; playback starts once it is half full. Placed in PSRAM when
+        present. Larger rides out late Bluetooth packets at the cost of latency.
+
+endmenu

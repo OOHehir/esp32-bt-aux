@@ -6,13 +6,17 @@
  * understand, or accidentally reorder, the startup sequence.
  */
 #include "app_core.h"
+#include "app_ota.h"
+#include "bt_sink.h"
 #include "esp_err.h"
+#include "idle_update.h"
 
 void app_main(void)
 {
     ESP_ERROR_CHECK(app_core_start());
 
-    /* Project-specific code goes here. app_core_start() returns as soon as the template
-     * is running; the components own their own tasks, so returning from app_main() is
-     * fine and the idle task reclaims this stack. */
+    /* an image whose Bluetooth sink does not come up is rolled back. */
+    app_ota_set_project_selftest(bt_sink_ready);
+    ESP_ERROR_CHECK(bt_sink_start());
+    ESP_ERROR_CHECK(idle_update_start());
 }

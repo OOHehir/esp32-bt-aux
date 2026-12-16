@@ -103,3 +103,12 @@ CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
 # key -- see sdkconfig.defaults.esp32. The scheme follows the chip, so the key path is a
 # per-target setting like any other (PLAN §1a).
 CONFIG_SECURE_BOOT_SIGNING_KEY="keys/app_signing_rsa3072.pem"
+
+# --- Wi-Fi only when idle --------------------------------------------------
+# idle_update turns Wi-Fi on after Bluetooth audio has been idle and runs
+# the update check itself, so the radio boots off and app_ota does not poll on a timer.
+CONFIG_APP_NET_START_OFF=y
+CONFIG_APP_OTA_POLL_ENABLE=n
+
+# no broker on this device; updates come from idle_update alone.
+CONFIG_APP_MQTT_ENABLE=n
