@@ -173,6 +173,9 @@ static esp_err_t stack_up(void)
     esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     ESP_RETURN_ON_ERROR(esp_bt_controller_init(&bt_cfg), TAG, "controller init");
     ESP_RETURN_ON_ERROR(esp_bt_controller_enable(ESP_BT_MODE_CLASSIC_BT), TAG, "controller enable");
+    /* +9 dBm, the maximum, at all times; the default range is 0..+3 dBm.
+     * Mains powered, so range matters more than current. Must precede any RF activity. */
+    ESP_RETURN_ON_ERROR(esp_bredr_tx_power_set(ESP_PWR_LVL_P9, ESP_PWR_LVL_P9), TAG, "tx power");
     esp_bluedroid_config_t bd_cfg = BT_BLUEDROID_INIT_CONFIG_DEFAULT();
     ESP_RETURN_ON_ERROR(esp_bluedroid_init_with_cfg(&bd_cfg), TAG, "bluedroid init");
     ESP_RETURN_ON_ERROR(esp_bluedroid_enable(), TAG, "bluedroid enable");
